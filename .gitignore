@@ -1,0 +1,36 @@
+# ============================================================
+# Root .gitignore — Borrowing Service
+# Laravel's src/.gitignore handles src/vendor, src/.env, etc.
+# ============================================================
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local env files (have credentials)
+.env
+.env.docker
+docker-database/.env
+docker-backend/.env
+
+# Legacy / backup
+docker-compose.yml.legacy
+*.backup
+*.bak
+
+# Build artifacts
+*.log
+node_modules/
+
+# Docker volumes (handled by Docker, not source-controlled)
+*-db-data/
+
+# OS-specific
+*~

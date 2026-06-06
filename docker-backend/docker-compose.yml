@@ -1,0 +1,54 @@
+# ==============================================================================
+# Backend Service — borrowing-service Laravel app
+# ------------------------------------------------------------------------------
+# Containers:
+#   - borrowing-app    PHP-FPM 8.4 (Laravel app)
+#   - borrowing-nginx  Nginx 80 → host 8003
+#
+# Database TIDAK termasuk di sini — start dari ../docker-database/ dulu.
+#
+# Cara jalan (dari folder ini):
+#   docker network create borrowing-net   # sekali saja kalau belum ada
+#   cd ../docker-database && docker compose up -d
+#   cd ../docker-backend  && docker compose up -d --build
+# ==============================================================================
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        user: laravel
+        uid: 1000
+    container_name: borrowing-app
+    restart: unless-stopped
+    working_dir: /var/www
+    env_file:
+      - .env
+    volumes:
+      - ../src:/var/www
+      - ../docker/php/local.ini:/usr/local/etc/php/conf.d/local.ini
+    networks:
+      - borrowing-net
+    # Backend tidak depends_on db langsung — db di compose lain.
+    # Pastikan database service sudah running sebelum backend start.
+
+  nginx:
+    image: nginx:alpine
+    container_name: borrowing-nginx
+    restart: unless-stopped
+    ports:
+      - "8003:80"
+    volumes:
+      - ../src:/var/www
+      - ../docker/nginx/default.conf:/etc/nginx/conf.d/default.conf
+    networks:
+      - borrowing-net
+    depends_on:
+      - app
+
+networks:
+  borrowing-net:
+    external: true
+    name: borrowing-net

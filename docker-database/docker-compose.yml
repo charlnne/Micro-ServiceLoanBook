@@ -1,0 +1,64 @@
+# ==============================================================================
+# Database Service — borrowing-service MySQL
+# ------------------------------------------------------------------------------
+# Containers:
+#   - borrowing-db          MySQL 8 (data persistent di named volume)
+#   - borrowing-phpmyadmin  PMA web UI (opsional, port 8081)
+#
+# Cara jalan (dari folder ini):
+#   docker compose up -d
+#
+# Network 'borrowing-net' dibuat sebagai external supaya backend compose
+# (folder ../docker-backend/) bisa join. Buat network sekali (kalau belum):
+#   docker network create borrowing-net
+# ==============================================================================
+
+services:
+  db:
+    image: mysql:8.0
+    container_name: borrowing-db
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-borrowing_db}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+      MYSQL_USER: ${MYSQL_USER:-borrow_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-borrow_pass}
+    ports:
+      # Host port 3308 → container 3306 (hindari bentrok dengan MySQL lokal di 3306).
+      - "3308:3306"
+    volumes:
+      - borrowing-db-data:/var/lib/mysql
+    networks:
+      - borrowing-net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-rootpass}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin
+    container_name: borrowing-phpmyadmin
+    restart: unless-stopped
+    environment:
+      PMA_HOST: db
+      PMA_USER: root
+      PMA_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+      UPLOAD_LIMIT: 64M
+    ports:
+      - "8081:80"
+    networks:
+      - borrowing-net
+    depends_on:
+      db:
+        condition: service_healthy
+
+networks:
+  borrowing-net:
+    external: true
+    name: borrowing-net
+
+volumes:
+  borrowing-db-data:
+    driver: local
+    name: borrowing-db-data

@@ -1,0 +1,120 @@
+# =========================================================
+# Production-ready Dockerfile for borrowing-service (Laravel)
+# Self-contained: nginx + php-fpm + supervisord baked in.
+#
+# Architecture inside container:
+#   Gateway (HTTP) -> nginx :80 -> php-fpm :9000 (FastCGI) -> Laravel
+#
+# Diperlukan karena Gateway Go kirim HTTP biasa, bukan FastCGI.
+# php-fpm alone tidak ngerti HTTP — butuh nginx sebagai translator.
+# =========================================================
+
+# ---------- Stage 1: composer dependencies ----------
+FROM composer:2 AS vendor
+
+WORKDIR /app
+
+# Copy only composer manifest first to leverage Docker layer cache
+COPY src/composer.json src/composer.lock ./
+
+# Install PHP deps without running scripts (artisan not available yet)
+RUN composer install \
+    --no-dev \
+    --no-interaction \
+    --no-progress \
+    --no-scripts \
+    --prefer-dist \
+    --optimize-autoloader
+
+
+# ---------- Stage 2: runtime ----------
+FROM php:8.4-fpm
+
+ARG user=laravel
+ARG uid=1000
+
+# System deps + PHP extensions + nginx + supervisor
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git \
+        curl \
+        ca-certificates \
+        libpng-dev \
+        libonig-dev \
+        libxml2-dev \
+        libzip-dev \
+        libicu-dev \
+        zip \
+        unzip \
+        netcat-openbsd \
+        nginx \
+        supervisor \
+    && docker-php-ext-configure intl \
+    && docker-php-ext-install -j"$(nproc)" \
+        pdo_mysql \
+        mbstring \
+        exif \
+        pcntl \
+        bcmath \
+        gd \
+        zip \
+        intl \
+        opcache \
+    && rm -rf /var/lib/apt/lists/*
+
+# Composer binary (handy for `php artisan` cache rebuilds in container)
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+# Create non-root user matching host uid (helps if you ever DO bind-mount)
+RUN useradd -G www-data,root -u $uid -d /home/$user $user \
+    && mkdir -p /home/$user/.composer \
+    && chown -R $user:$user /home/$user
+
+WORKDIR /var/www
+
+# Copy application source (this is the part the old Dockerfile was missing!)
+COPY --chown=$user:www-data src/ /var/www/
+
+# Copy vendor from build stage (faster + skips composer install at runtime)
+COPY --from=vendor --chown=$user:www-data /app/vendor /var/www/vendor
+
+# Hapus bootstrap cache (kalau leak dari local dev) — bisa nyebut dev packages
+# seperti laravel/pail yang ga ada di image --no-dev → menyebabkan boot error.
+# Laravel akan auto-regenerate cache saat artisan command pertama jalan.
+RUN rm -f /var/www/bootstrap/cache/packages.php /var/www/bootstrap/cache/services.php /var/www/bootstrap/cache/config.php /var/www/bootstrap/cache/routes-*.php
+
+# Ensure writable dirs exist & are writable by php-fpm user
+RUN mkdir -p \
+        /var/www/storage/framework/cache/data \
+        /var/www/storage/framework/sessions \
+        /var/www/storage/framework/views \
+        /var/www/storage/framework/testing \
+        /var/www/storage/logs \
+        /var/www/bootstrap/cache \
+    && chown -R $user:www-data /var/www/storage /var/www/bootstrap/cache \
+    && chmod -R ug+rwX /var/www/storage /var/www/bootstrap/cache
+
+# PHP runtime tuning
+COPY docker/php/local.ini /usr/local/etc/php/conf.d/local.ini
+
+# Nginx config (HTTP -> FastCGI translator) untuk in-container setup
+COPY docker/nginx/internal.conf /etc/nginx/sites-available/default
+
+# Supervisord config (jalanin nginx + php-fpm bareng)
+COPY docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+
+# Pastikan nginx bisa baca public/ dan write access log
+RUN chown -R www-data:www-data /var/www/public \
+    && touch /var/log/nginx/access.log /var/log/nginx/error.log \
+    && chown www-data:www-data /var/log/nginx/access.log /var/log/nginx/error.log
+
+# Entrypoint handles wait-for-db + key:generate + cache + migrate
+COPY docker/php/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+# Catatan: tidak pakai USER $user karena supervisord butuh root
+# untuk start nginx + php-fpm. nginx & php-fpm sendiri drop ke www-data via configs.
+
+EXPOSE 80
+
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/supervisord.conf"]

@@ -1,0 +1,21 @@
+.git
+.gitignore
+.env
+.env.docker
+node_modules
+src/node_modules
+src/vendor
+src/storage/logs/*
+src/storage/framework/cache/data/*
+src/storage/framework/sessions/*
+src/storage/framework/views/*
+src/storage/framework/testing/*
+
+# CRITICAL: jangan COPY bootstrap cache dari local dev — referensinya
+# bisa nyebut dev packages (Pail, Pint) yang ga ada di image production.
+src/bootstrap/cache/*.php
+
+docker-compose.yml
+docker-compose.*.yml
+.DS_Store
+*.md
